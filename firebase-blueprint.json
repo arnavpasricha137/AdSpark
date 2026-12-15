@@ -1,0 +1,281 @@
+{
+  "entities": {
+    "BusinessProfile": {
+      "title": "BusinessProfile",
+      "description": "Indian SMB profile created during business onboarding, used as context for AI campaign generation.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the business owner."
+        },
+        "businessName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Name of the Indian small business."
+        },
+        "category": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Industry category of the business."
+        },
+        "city": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Primary Indian city where the business operates."
+        },
+        "state": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Indian state or union territory."
+        },
+        "locality": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120,
+          "description": "Key neighborhood, road, or catchment area."
+        },
+        "targetAudience": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 300,
+          "description": "Primary customer persona or demographic."
+        },
+        "primaryOffer": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 300,
+          "description": "Core service, course, or product offering."
+        },
+        "monthlyBudgetInr": {
+          "type": "number",
+          "description": "Typical monthly marketing budget in INR."
+        },
+        "preferredLanguages": {
+          "type": "array",
+          "description": "Bounded list (1-5) of campaign copy languages (e.g., English, Hinglish, Marathi)."
+        },
+        "brandTone": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60,
+          "enum": [
+            "Trustworthy & Academic",
+            "Warm & Local",
+            "Energetic & Youthful",
+            "Premium & Modern",
+            "Direct & Offer-Led"
+          ],
+          "description": "Preferred brand communication voice."
+        },
+        "whatsappOrPhone": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40,
+          "description": "Business contact number for ad CTAs (owner-private PII)."
+        },
+        "websiteOrInstagram": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200,
+          "description": "Website URL or Instagram handle."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of profile creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last profile update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "businessName",
+        "category",
+        "city",
+        "state",
+        "locality",
+        "targetAudience",
+        "primaryOffer",
+        "monthlyBudgetInr",
+        "preferredLanguages",
+        "brandTone",
+        "whatsappOrPhone",
+        "websiteOrInstagram",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Campaign": {
+      "title": "Campaign",
+      "description": "A generated and editable marketing campaign with strategy, audience analysis, Facebook ads, captions, hashtags, and a 7-day content calendar.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the campaign owner."
+        },
+        "businessId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Document ID of the associated BusinessProfile."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140,
+          "description": "Campaign title."
+        },
+        "objective": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "enum": [
+            "Lead Generation",
+            "Admissions & Enquiries",
+            "Walk-in Footfall",
+            "WhatsApp Enquiries",
+            "Festival Offer",
+            "Brand Awareness"
+          ],
+          "description": "Primary marketing objective."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "approved", "published"],
+          "description": "Workflow approval state (published is terminal)."
+        },
+        "generationMode": {
+          "type": "string",
+          "enum": ["gemini", "demo", "sample"],
+          "description": "Whether generated by Gemini API, offline demo mode, or preloaded sample."
+        },
+        "isSample": {
+          "type": "boolean",
+          "description": "Explicit label indicating sample/demonstration campaign data."
+        },
+        "budgetInr": {
+          "type": "number",
+          "description": "Planned campaign budget in INR."
+        },
+        "durationDays": {
+          "type": "number",
+          "description": "Campaign run duration in days."
+        },
+        "locationFocus": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140,
+          "description": "Geographic targeting radius or area."
+        },
+        "languageStyle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60,
+          "description": "Copy language blend (e.g., English + Marathi touch)."
+        },
+        "offerHighlight": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 300,
+          "description": "Key hook, scholarship, discount, or CTA offer."
+        },
+        "strategy": {
+          "type": "object",
+          "description": "Structured campaign strategy (summary, positioningAngle, funnelPlan, budgetSplit, kpiTargets)."
+        },
+        "audienceAnalysis": {
+          "type": "object",
+          "description": "Target audience persona, demographics, painPoints, metaTargetingInterests, and localHooks."
+        },
+        "facebookAds": {
+          "type": "array",
+          "description": "Bounded list (1-5) of Facebook Ad copy variations."
+        },
+        "socialCaptions": {
+          "type": "array",
+          "description": "Bounded list (1-5) of social media captions for Instagram, Facebook, and WhatsApp."
+        },
+        "hashtags": {
+          "type": "array",
+          "description": "Bounded list (1-30) of local and category hashtags."
+        },
+        "contentCalendar": {
+          "type": "array",
+          "description": "Bounded 7-day content calendar array (1-14 items)."
+        },
+        "operatorNotes": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 2000,
+          "description": "Internal review notes written by the business owner."
+        },
+        "externalPublishNote": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500,
+          "description": "Honest external launch log note when marked Published manually."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "businessId",
+        "title",
+        "objective",
+        "status",
+        "generationMode",
+        "isSample",
+        "budgetInr",
+        "durationDays",
+        "locationFocus",
+        "languageStyle",
+        "offerHighlight",
+        "strategy",
+        "audienceAnalysis",
+        "facebookAds",
+        "socialCaptions",
+        "hashtags",
+        "contentCalendar",
+        "operatorNotes",
+        "externalPublishNote",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/businesses/{businessId}": {
+      "schema": { "$ref": "#/entities/BusinessProfile" },
+      "description": "Owner-scoped business onboarding profiles containing Indian SMB details and private contact info."
+    },
+    "/campaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/Campaign" },
+      "description": "Owner-scoped AI-generated marketing campaigns linked to a valid BusinessProfile."
+    }
+  }
+}

@@ -1,0 +1,282 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -----------------------------------------------------------------------
+    // Global Hardened Primitives
+    // -----------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidStringList(listVal, minItems, maxItems) {
+      return listVal is list
+        && listVal.size() >= minItems
+        && listVal.size() <= maxItems
+        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= 300));
+    }
+
+    function isValidMapList(listVal, minItems, maxItems) {
+      return listVal is list
+        && listVal.size() >= minItems
+        && listVal.size() <= maxItems
+        && (listVal.size() == 0 || listVal[0] is map);
+    }
+
+    // -----------------------------------------------------------------------
+    // Validation Blueprint: BusinessProfile
+    // -----------------------------------------------------------------------
+    function isValidBusiness(data) {
+      return data.keys().hasAll([
+          'ownerId', 'businessName', 'category', 'city', 'state', 'locality',
+          'targetAudience', 'primaryOffer', 'monthlyBudgetInr',
+          'preferredLanguages', 'brandTone', 'whatsappOrPhone',
+          'websiteOrInstagram', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'businessName', 'category', 'city', 'state', 'locality',
+          'targetAudience', 'primaryOffer', 'monthlyBudgetInr',
+          'preferredLanguages', 'brandTone', 'whatsappOrPhone',
+          'websiteOrInstagram', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isBoundedString(data.businessName, 2, 120)
+        && isBoundedString(data.category, 2, 80)
+        && isBoundedString(data.city, 2, 80)
+        && isBoundedString(data.state, 2, 80)
+        && isBoundedString(data.locality, 0, 120)
+        && isBoundedString(data.targetAudience, 2, 300)
+        && isBoundedString(data.primaryOffer, 2, 300)
+        && (data.monthlyBudgetInr is int || data.monthlyBudgetInr is float)
+        && data.monthlyBudgetInr >= 0
+        && data.monthlyBudgetInr <= 100000000
+        && isValidStringList(data.preferredLanguages, 1, 5)
+        && data.brandTone in [
+          'Trustworthy & Academic',
+          'Warm & Local',
+          'Energetic & Youthful',
+          'Premium & Modern',
+          'Direct & Offer-Led'
+        ]
+        && isBoundedString(data.whatsappOrPhone, 0, 40)
+        && isBoundedString(data.websiteOrInstagram, 0, 200)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // -----------------------------------------------------------------------
+    // Validation Blueprint: Campaign
+    // -----------------------------------------------------------------------
+    function isValidStrategyMap(s) {
+      return s is map
+        && s.keys().hasAll(['summary', 'positioningAngle', 'funnelPlan', 'budgetSplit', 'kpiTargets'])
+        && s.keys().hasOnly(['summary', 'positioningAngle', 'funnelPlan', 'budgetSplit', 'kpiTargets'])
+        && isBoundedString(s.summary, 1, 2000)
+        && isBoundedString(s.positioningAngle, 1, 1000)
+        && isBoundedString(s.funnelPlan, 1, 2000)
+        && isBoundedString(s.budgetSplit, 1, 1000)
+        && isBoundedString(s.kpiTargets, 1, 1000);
+    }
+
+    function isValidAudienceMap(a) {
+      return a is map
+        && a.keys().hasAll(['primaryPersona', 'demographics', 'painPoints', 'metaTargetingInterests', 'localHooks'])
+        && a.keys().hasOnly(['primaryPersona', 'demographics', 'painPoints', 'metaTargetingInterests', 'localHooks'])
+        && isBoundedString(a.primaryPersona, 1, 1000)
+        && isBoundedString(a.demographics, 1, 1000)
+        && isValidStringList(a.painPoints, 1, 12)
+        && isValidStringList(a.metaTargetingInterests, 1, 15)
+        && isValidStringList(a.localHooks, 1, 12);
+    }
+
+    function isValidCampaign(data) {
+      return data.keys().hasAll([
+          'ownerId', 'businessId', 'title', 'objective', 'status',
+          'generationMode', 'isSample', 'budgetInr', 'durationDays',
+          'locationFocus', 'languageStyle', 'offerHighlight',
+          'strategy', 'audienceAnalysis', 'facebookAds', 'socialCaptions',
+          'hashtags', 'contentCalendar', 'operatorNotes',
+          'externalPublishNote', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'businessId', 'title', 'objective', 'status',
+          'generationMode', 'isSample', 'budgetInr', 'durationDays',
+          'locationFocus', 'languageStyle', 'offerHighlight',
+          'strategy', 'audienceAnalysis', 'facebookAds', 'socialCaptions',
+          'hashtags', 'contentCalendar', 'operatorNotes',
+          'externalPublishNote', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.businessId)
+        && isBoundedString(data.title, 2, 140)
+        && data.objective in [
+          'Lead Generation',
+          'Admissions & Enquiries',
+          'Walk-in Footfall',
+          'WhatsApp Enquiries',
+          'Festival Offer',
+          'Brand Awareness'
+        ]
+        && data.status in ['draft', 'approved', 'published']
+        && data.generationMode in ['gemini', 'demo', 'sample']
+        && data.isSample is bool
+        && (data.budgetInr is int || data.budgetInr is float)
+        && data.budgetInr >= 0
+        && data.budgetInr <= 100000000
+        && (data.durationDays is int || data.durationDays is float)
+        && data.durationDays >= 1
+        && data.durationDays <= 365
+        && isBoundedString(data.locationFocus, 2, 140)
+        && isBoundedString(data.languageStyle, 2, 60)
+        && isBoundedString(data.offerHighlight, 2, 300)
+        && isValidStrategyMap(data.strategy)
+        && isValidAudienceMap(data.audienceAnalysis)
+        && isValidMapList(data.facebookAds, 1, 5)
+        && isValidMapList(data.socialCaptions, 1, 5)
+        && isValidStringList(data.hashtags, 1, 30)
+        && isValidMapList(data.contentCalendar, 1, 14)
+        && isBoundedString(data.operatorNotes, 0, 2000)
+        && isBoundedString(data.externalPublishNote, 0, 500)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // -----------------------------------------------------------------------
+    // Collection: /businesses/{businessId}
+    // -----------------------------------------------------------------------
+    match /businesses/{businessId} {
+      allow get: if isSignedIn()
+        && isValidId(businessId)
+        && existing().ownerId == request.auth.uid;
+
+      allow list: if isSignedIn()
+        && existing().ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(businessId)
+        && isValidBusiness(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(businessId)
+        && isValidBusiness(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'businessName', 'category', 'city', 'state', 'locality',
+            'targetAudience', 'primaryOffer', 'monthlyBudgetInr',
+            'preferredLanguages', 'brandTone', 'whatsappOrPhone',
+            'websiteOrInstagram', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(businessId)
+        && existing().ownerId == request.auth.uid;
+    }
+
+    // -----------------------------------------------------------------------
+    // Collection: /campaigns/{campaignId}
+    // -----------------------------------------------------------------------
+    match /campaigns/{campaignId} {
+      allow get: if isSignedIn()
+        && isValidId(campaignId)
+        && existing().ownerId == request.auth.uid;
+
+      allow list: if isSignedIn()
+        && existing().ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(campaignId)
+        && isValidCampaign(incoming())
+        && incoming().status == 'draft'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/businesses/$(incoming().businessId))
+        && get(/databases/$(database)/documents/businesses/$(incoming().businessId)).data.ownerId == request.auth.uid;
+
+      allow update: if isVerifiedUser()
+        && isValidId(campaignId)
+        && isValidCampaign(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().businessId == existing().businessId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().status != 'published'
+        && (
+          // Action 1: Edit campaign content while in Draft
+          (
+            existing().status == 'draft'
+            && incoming().status == 'draft'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'objective', 'budgetInr', 'durationDays',
+              'locationFocus', 'languageStyle', 'offerHighlight',
+              'strategy', 'audienceAnalysis', 'facebookAds', 'socialCaptions',
+              'hashtags', 'contentCalendar', 'operatorNotes', 'updatedAt'
+            ])
+          ) ||
+          // Action 2: Approve Draft campaign
+          (
+            existing().status == 'draft'
+            && incoming().status == 'approved'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'operatorNotes', 'updatedAt'
+            ])
+          ) ||
+          // Action 3: Revert Approved campaign back to Draft for further editing
+          (
+            existing().status == 'approved'
+            && incoming().status == 'draft'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'operatorNotes', 'updatedAt'
+            ])
+          ) ||
+          // Action 4: Mark Approved campaign as Published (Terminal State)
+          (
+            existing().status == 'approved'
+            && incoming().status == 'published'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'externalPublishNote', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(campaignId)
+        && existing().ownerId == request.auth.uid;
+    }
+  }
+}

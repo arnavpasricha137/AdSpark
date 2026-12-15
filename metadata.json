@@ -1,0 +1,6 @@
+{
+  "name": "AdSpark AI",
+  "description": "AI-powered marketing campaign operator for small businesses in India — strategy, audience targeting, Facebook ad copy, social captions, hashtags, and 7-day content calendars.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
