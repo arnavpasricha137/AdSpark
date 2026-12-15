@@ -634,9 +634,20 @@ export function CampaignWorkspaceView({
       });
       const json = await res.json();
       if (!res.ok) {
+        const details = json?.details as
+          | { httpStatus?: number; model?: string; upstreamStatus?: string }
+          | undefined;
+        const meta = [
+          details?.httpStatus ? `HTTP ${details.httpStatus}` : `HTTP ${res.status}`,
+          details?.upstreamStatus,
+          details?.model ? `model: ${details.model}` : undefined,
+        ]
+          .filter(Boolean)
+          .join(' · ');
+        const baseMsg = json?.error || `Section regeneration failed (HTTP ${res.status}).`;
         setFeedback({
           type: 'error',
-          text: json?.error || 'Could not regenerate section right now.',
+          text: meta && !baseMsg.includes(meta) ? `${baseMsg} (${meta})` : baseMsg,
           demoRetrySection: json?.demoModeAvailable ? section : undefined,
         });
         return;
@@ -646,12 +657,19 @@ export function CampaignWorkspaceView({
       resetAllEditors();
       setFeedback({
         type: 'success',
-        text: `Refreshed section using ${json.mode === 'demo' ? 'Demo Mode' : 'Live Gemini AI'} without modifying other sections.`,
+        text: `Refreshed section using ${
+          json.mode === 'demo'
+            ? 'Demo Mode'
+            : `Live Gemini AI${json.model ? ` (${json.model})` : ''}`
+        } without modifying other sections.`,
       });
-    } catch {
+    } catch (err) {
       setFeedback({
         type: 'error',
-        text: 'Network error while regenerating section. You can retry or use Demo Mode.',
+        text:
+          err instanceof Error
+            ? `Section regeneration request failed: ${err.message}`
+            : 'Network error while regenerating section.',
         demoRetrySection: section,
       });
     } finally {

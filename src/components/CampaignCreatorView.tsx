@@ -74,9 +74,11 @@ export function CampaignCreatorView({
 
   const [useDemoMode, setUseDemoMode] = useState<boolean>(false);
   const [generating, setGenerating] = useState<boolean>(false);
-  const [errorInfo, setErrorInfo] = useState<{ message: string; demoAvailable: boolean } | null>(
-    null
-  );
+  const [errorInfo, setErrorInfo] = useState<{
+    message: string;
+    meta?: string;
+    demoAvailable: boolean;
+  } | null>(null);
 
   const dailySpend = Math.round(form.budgetInr / Math.max(1, form.durationDays));
 
@@ -105,8 +107,19 @@ export function CampaignCreatorView({
 
       const payload = await response.json();
       if (!response.ok) {
+        const details = payload?.details as
+          | { httpStatus?: number; model?: string; upstreamStatus?: string; durationMs?: number }
+          | undefined;
+        const metaParts = [
+          details?.httpStatus ? `HTTP ${details.httpStatus}` : `HTTP ${response.status}`,
+          details?.upstreamStatus,
+          details?.model ? `Model: ${details.model}` : undefined,
+          typeof details?.durationMs === 'number' ? `${details.durationMs}ms` : undefined,
+        ].filter(Boolean);
+
         setErrorInfo({
-          message: payload?.error || 'Could not generate campaign right now.',
+          message: payload?.error || `Gemini API request failed (HTTP ${response.status}).`,
+          meta: metaParts.length > 0 ? metaParts.join(' · ') : undefined,
           demoAvailable: Boolean(payload?.demoModeAvailable),
         });
         return;
@@ -140,9 +153,12 @@ export function CampaignCreatorView({
       };
 
       await onCampaignGenerated(campaign);
-    } catch {
+    } catch (err) {
       setErrorInfo({
-        message: 'Network error communicating with the AdSpark AI backend. You can retry or generate using Demo Mode.',
+        message:
+          err instanceof Error
+            ? `Request failed: ${err.message}`
+            : 'Network error communicating with the AdSpark AI backend.',
         demoAvailable: true,
       });
     } finally {
@@ -222,9 +238,14 @@ export function CampaignCreatorView({
         >
           <div className="flex items-start gap-2.5 text-sm text-rose-900">
             <AlertCircle className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" />
-            <div>
-              <p className="font-semibold">AI Generation Unavailable</p>
-              <p className="text-xs text-rose-800 mt-0.5 leading-relaxed">{errorInfo.message}</p>
+            <div className="min-w-0">
+              <p className="font-semibold">Live Gemini Generation Failed</p>
+              <p className="text-xs text-rose-800 mt-0.5 leading-relaxed break-words">
+                {errorInfo.message}
+              </p>
+              {errorInfo.meta && (
+                <p className="text-[11px] font-mono text-rose-700/90 mt-1">{errorInfo.meta}</p>
+              )}
             </div>
           </div>
           {errorInfo.demoAvailable && (
@@ -431,7 +452,7 @@ export function CampaignCreatorView({
                 ? 'Generates a tailored local campaign offline without calling the Gemini API.'
                 : health && !health.geminiConfigured
                   ? 'Server Gemini key is not currently configured; Demo Mode is available.'
-                  : 'Calls Gemini securely via the backend server API.'}
+                  : `Calls ${health?.geminiModel || 'Gemini'} securely via the backend server API.`}
             </p>
           </div>
 

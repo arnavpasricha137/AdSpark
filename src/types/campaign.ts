@@ -117,10 +117,19 @@ export interface CampaignBriefForm {
   additionalNotes: string;
 }
 
+export interface GeminiApiErrorDetails {
+  httpStatus?: number;
+  model?: string;
+  upstreamStatus?: string;
+  sanitizedMessage?: string;
+  durationMs?: number;
+}
+
 export interface ServerHealthStatus {
   ok: boolean;
   geminiConfigured: boolean;
   geminiModel: string;
+  geminiFallbackModel?: string;
   metaIntegration: {
     configured: boolean;
     checks: { key: string; label: string; configured: boolean }[];

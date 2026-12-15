@@ -2,7 +2,7 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
 import {
   buildDemoCampaign,
   type BusinessInput,
@@ -14,8 +14,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
-const GEMINI_MODEL = 'gemini-4-hydrogen';
-const GEMINI_FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+const GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const GEMINI_FALLBACK_MODEL = 'gemini-2.5-flash';
 
 function isGeminiConfigured(): boolean {
   const key = process.env.GEMINI_API_KEY?.trim();
@@ -31,6 +31,143 @@ function getGeminiClient(): GoogleGenAI {
       },
     },
   });
+}
+
+function sanitizeSecretText(raw: string, maxLen = 500): string {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  let cleaned = raw;
+  if (apiKey && apiKey.length > 6) {
+    cleaned = cleaned.split(apiKey).join('[REDACTED_KEY]');
+  }
+  cleaned = cleaned
+    .replace(/AIza[0-9A-Za-z\-_]{20,}/g, '[REDACTED_KEY]')
+    .replace(/(key=)[^&\s"']+/gi, '$1[REDACTED_KEY]')
+    .replace(/(Bearer\s+)[A-Za-z0-9\-._~+/]+=*/gi, '$1[REDACTED_TOKEN]')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen)}…` : cleaned;
+}
+
+interface GeminiAttemptError {
+  model: string;
+  httpStatus: number;
+  upstreamStatus: string;
+  sanitizedMessage: string;
+  durationMs: number;
+}
+
+class GeminiBackendError extends Error {
+  httpStatus: number;
+  model: string;
+  upstreamStatus: string;
+  sanitizedMessage: string;
+  durationMs: number;
+  attempts: GeminiAttemptError[];
+
+  constructor(params: {
+    httpStatus: number;
+    model: string;
+    upstreamStatus: string;
+    sanitizedMessage: string;
+    durationMs: number;
+    attempts: GeminiAttemptError[];
+  }) {
+    super(params.sanitizedMessage);
+    this.name = 'GeminiBackendError';
+    this.httpStatus = params.httpStatus;
+    this.model = params.model;
+    this.upstreamStatus = params.upstreamStatus;
+    this.sanitizedMessage = params.sanitizedMessage;
+    this.durationMs = params.durationMs;
+    this.attempts = params.attempts;
+  }
+}
+
+function extractGeminiErrorInfo(err: unknown, model: string, durationMs: number): GeminiAttemptError {
+  const errObj = err as { status?: number; code?: number; message?: string } | null;
+  const rawMessage = err instanceof Error ? err.message : String(err ?? 'Unknown Gemini error');
+
+  let httpStatus = typeof errObj?.status === 'number' ? errObj.status : 0;
+  let upstreamStatus = '';
+  let parsedMessage = rawMessage;
+
+  // Try extracting structured JSON error payload embedded in SDK error message
+  const jsonStart = rawMessage.indexOf('{');
+  const jsonEnd = rawMessage.lastIndexOf('}');
+  if (jsonStart !== -1 && jsonEnd > jsonStart) {
+    try {
+      const parsed = JSON.parse(rawMessage.slice(jsonStart, jsonEnd + 1)) as {
+        error?: { code?: number; status?: string; message?: string };
+      };
+      if (parsed?.error) {
+        if (!httpStatus && typeof parsed.error.code === 'number') {
+          httpStatus = parsed.error.code;
+        }
+        if (typeof parsed.error.status === 'string') {
+          upstreamStatus = parsed.error.status;
+        }
+        if (typeof parsed.error.message === 'string' && parsed.error.message.trim()) {
+          parsedMessage = parsed.error.message;
+        }
+      }
+    } catch {
+      // Fall back to regex/status extraction below
+    }
+  }
+
+  if (!httpStatus) {
+    const codeMatch = rawMessage.match(/\b(400|401|403|404|408|429|500|502|503|504)\b/);
+    if (codeMatch) {
+      httpStatus = Number(codeMatch[1]);
+    } else if (/timed out/i.test(rawMessage)) {
+      httpStatus = 504;
+      upstreamStatus = 'DEADLINE_EXCEEDED';
+    } else {
+      httpStatus = 502;
+    }
+  }
+
+  if (!upstreamStatus) {
+    if (httpStatus === 400) upstreamStatus = 'INVALID_ARGUMENT';
+    else if (httpStatus === 401) upstreamStatus = 'UNAUTHENTICATED';
+    else if (httpStatus === 403) upstreamStatus = 'PERMISSION_DENIED';
+    else if (httpStatus === 404) upstreamStatus = 'NOT_FOUND';
+    else if (httpStatus === 429) upstreamStatus = 'RESOURCE_EXHAUSTED';
+    else if (httpStatus === 503) upstreamStatus = 'UNAVAILABLE';
+    else if (httpStatus === 504) upstreamStatus = 'DEADLINE_EXCEEDED';
+    else upstreamStatus = 'UPSTREAM_ERROR';
+  }
+
+  return {
+    model,
+    httpStatus,
+    upstreamStatus,
+    sanitizedMessage: sanitizeSecretText(parsedMessage, 360),
+    durationMs,
+  };
+}
+
+function logGeminiTelemetry(entry: {
+  route: string;
+  model: string;
+  httpStatus: number;
+  durationMs: number;
+  sanitizedBody: string;
+  level: 'info' | 'error';
+}) {
+  const payload = JSON.stringify({
+    tag: 'GeminiAPI',
+    route: entry.route,
+    model: entry.model,
+    httpStatus: entry.httpStatus,
+    durationMs: entry.durationMs,
+    responsePreview: sanitizeSecretText(entry.sanitizedBody, 240),
+  });
+  if (entry.level === 'error') {
+    console.error(payload);
+  } else {
+    console.info(payload);
+  }
 }
 
 function getMetaEnvStatus() {
@@ -49,90 +186,90 @@ function getMetaEnvStatus() {
 }
 
 const campaignResponseSchema = {
-  type: Type.OBJECT,
+  type: 'object',
   properties: {
     strategy: {
-      type: Type.OBJECT,
+      type: 'object',
       properties: {
-        summary: { type: Type.STRING, description: 'Clear 2-3 sentence campaign executive summary tailored to the Indian SMB.' },
-        positioningAngle: { type: Type.STRING, description: 'How the business differentiates locally in its city/neighborhood.' },
-        funnelPlan: { type: Type.STRING, description: 'Step-by-step Meta/WhatsApp/local funnel from awareness to enquiry.' },
-        budgetSplit: { type: Type.STRING, description: 'Practical INR budget split across prospecting, retargeting, and daily pacing.' },
-        kpiTargets: { type: Type.STRING, description: 'Realistic planning benchmarks (explicitly framed as estimates, never fabricated guarantees).' },
+        summary: { type: 'string', description: 'Clear 2-3 sentence campaign executive summary tailored to the Indian SMB.' },
+        positioningAngle: { type: 'string', description: 'How the business differentiates locally in its city/neighborhood.' },
+        funnelPlan: { type: 'string', description: 'Step-by-step Meta/WhatsApp/local funnel from awareness to enquiry.' },
+        budgetSplit: { type: 'string', description: 'Practical INR budget split across prospecting, retargeting, and daily pacing.' },
+        kpiTargets: { type: 'string', description: 'Realistic planning benchmarks (explicitly framed as estimates, never fabricated guarantees).' },
       },
       required: ['summary', 'positioningAngle', 'funnelPlan', 'budgetSplit', 'kpiTargets'],
     },
     audienceAnalysis: {
-      type: Type.OBJECT,
+      type: 'object',
       properties: {
-        primaryPersona: { type: Type.STRING, description: 'Detailed description of the decision maker and buyer persona.' },
-        demographics: { type: Type.STRING, description: 'Age range, city/radius, language habits, and active browsing times in IST.' },
+        primaryPersona: { type: 'string', description: 'Detailed description of the decision maker and buyer persona.' },
+        demographics: { type: 'string', description: 'Age range, city/radius, language habits, and active browsing times in IST.' },
         painPoints: {
-          type: Type.ARRAY,
-          items: { type: Type.STRING },
+          type: 'array',
+          items: { type: 'string' },
           description: '4 specific local customer objections or pain points.',
         },
         metaTargetingInterests: {
-          type: Type.ARRAY,
-          items: { type: Type.STRING },
+          type: 'array',
+          items: { type: 'string' },
           description: '6-8 practical Meta Ads Manager interest/location targeting suggestions.',
         },
         localHooks: {
-          type: Type.ARRAY,
-          items: { type: Type.STRING },
+          type: 'array',
+          items: { type: 'string' },
           description: '3-4 neighborhood, cultural, or seasonal hooks relevant to this Indian city.',
         },
       },
       required: ['primaryPersona', 'demographics', 'painPoints', 'metaTargetingInterests', 'localHooks'],
     },
     facebookAds: {
-      type: Type.ARRAY,
+      type: 'array',
       description: 'Exactly 3 distinct Facebook/Instagram Ad copy variants (Direct Offer, Story/Problem-Solution, Warm Retargeting).',
       items: {
-        type: Type.OBJECT,
+        type: 'object',
         properties: {
-          variantName: { type: Type.STRING },
-          primaryText: { type: Type.STRING },
-          headline: { type: Type.STRING },
-          description: { type: Type.STRING },
-          cta: { type: Type.STRING },
-          creativeBrief: { type: Type.STRING },
+          variantName: { type: 'string' },
+          primaryText: { type: 'string' },
+          headline: { type: 'string' },
+          description: { type: 'string' },
+          cta: { type: 'string' },
+          creativeBrief: { type: 'string' },
         },
         required: ['variantName', 'primaryText', 'headline', 'description', 'cta', 'creativeBrief'],
       },
     },
     socialCaptions: {
-      type: Type.ARRAY,
+      type: 'array',
       description: 'Exactly 3 ready-to-post social captions: Instagram Feed/Reel, Facebook Local Page, and WhatsApp Broadcast/Status.',
       items: {
-        type: Type.OBJECT,
+        type: 'object',
         properties: {
-          platform: { type: Type.STRING },
-          tone: { type: Type.STRING },
-          caption: { type: Type.STRING },
-          firstComment: { type: Type.STRING },
+          platform: { type: 'string' },
+          tone: { type: 'string' },
+          caption: { type: 'string' },
+          firstComment: { type: 'string' },
         },
         required: ['platform', 'tone', 'caption', 'firstComment'],
       },
     },
     hashtags: {
-      type: Type.ARRAY,
-      items: { type: Type.STRING },
+      type: 'array',
+      items: { type: 'string' },
       description: '12-16 relevant local city + Indian industry hashtags starting with #.',
     },
     contentCalendar: {
-      type: Type.ARRAY,
+      type: 'array',
       description: 'Exactly 7 daily entries (Day 1 to Day 7) for a practical 7-day local content calendar with IST posting times.',
       items: {
-        type: Type.OBJECT,
+        type: 'object',
         properties: {
-          day: { type: Type.STRING },
-          theme: { type: Type.STRING },
-          format: { type: Type.STRING },
-          bestTimeIst: { type: Type.STRING },
-          hook: { type: Type.STRING },
-          captionIdea: { type: Type.STRING },
-          cta: { type: Type.STRING },
+          day: { type: 'string' },
+          theme: { type: 'string' },
+          format: { type: 'string' },
+          bestTimeIst: { type: 'string' },
+          hook: { type: 'string' },
+          captionIdea: { type: 'string' },
+          cta: { type: 'string' },
         },
         required: ['day', 'theme', 'format', 'bestTimeIst', 'hook', 'captionIdea', 'cta'],
       },
@@ -215,49 +352,105 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
 }
 
 async function generateStructuredJson(
+  route: string,
   prompt: string,
   systemInstruction: string,
-  responseSchema: Record<string, unknown>
-): Promise<{ text: string; modelUsed: string }> {
+  schema: Record<string, unknown>
+): Promise<{ text: string; modelUsed: string; durationMs: number }> {
   const ai = getGeminiClient();
-  const attempts: { model: string; useThinkingLow: boolean; timeoutMs: number }[] = [
-    { model: GEMINI_MODEL, useThinkingLow: true, timeoutMs: 12000 },
-    { model: GEMINI_FALLBACK_MODEL, useThinkingLow: false, timeoutMs: 25000 },
+  const attemptsConfig: { model: string; timeoutMs: number }[] = [
+    { model: GEMINI_MODEL, timeoutMs: 25000 },
+    { model: GEMINI_FALLBACK_MODEL, timeoutMs: 25000 },
   ];
 
-  let lastError: unknown;
-  for (const attempt of attempts) {
+  const failedAttempts: GeminiAttemptError[] = [];
+  const overallStart = Date.now();
+
+  for (const attempt of attemptsConfig) {
+    const attemptStart = Date.now();
     try {
-      const response = await withTimeout(
-        ai.models.generateContent({
+      const interaction = await withTimeout(
+        ai.interactions.create({
           model: attempt.model,
-          contents: prompt,
-          config: {
-            systemInstruction,
-            responseMimeType: 'application/json',
-            responseSchema,
-            ...(attempt.useThinkingLow
-              ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-              : {}),
+          input: prompt,
+          system_instruction: systemInstruction,
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema,
           },
         }),
         attempt.timeoutMs,
         attempt.model
       );
-      const text = (response.text ?? '').trim();
+      const durationMs = Date.now() - attemptStart;
+      const text = (interaction.output_text ?? '').trim();
+
       if (text) {
-        return { text, modelUsed: attempt.model };
+        logGeminiTelemetry({
+          route,
+          model: attempt.model,
+          httpStatus: 200,
+          durationMs,
+          sanitizedBody: text,
+          level: 'info',
+        });
+        return { text, modelUsed: attempt.model, durationMs };
       }
-      lastError = new Error('Empty response from Gemini');
+
+      const emptyErr: GeminiAttemptError = {
+        model: attempt.model,
+        httpStatus: 502,
+        upstreamStatus: 'EMPTY_RESPONSE',
+        sanitizedMessage: `Model ${attempt.model} returned an empty response body (status: ${interaction.status ?? 'unknown'}).`,
+        durationMs,
+      };
+      failedAttempts.push(emptyErr);
+      logGeminiTelemetry({
+        route,
+        model: attempt.model,
+        httpStatus: emptyErr.httpStatus,
+        durationMs,
+        sanitizedBody: emptyErr.sanitizedMessage,
+        level: 'error',
+      });
     } catch (err) {
-      lastError = err;
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes('400') || msg.includes('401') || msg.includes('403') || msg.includes('API_KEY')) {
-        throw err;
+      const durationMs = Date.now() - attemptStart;
+      const info = extractGeminiErrorInfo(err, attempt.model, durationMs);
+      failedAttempts.push(info);
+      logGeminiTelemetry({
+        route,
+        model: attempt.model,
+        httpStatus: info.httpStatus,
+        durationMs,
+        sanitizedBody: `${info.upstreamStatus}: ${info.sanitizedMessage}`,
+        level: 'error',
+      });
+
+      // Do not retry auth/key errors on secondary model
+      if (info.httpStatus === 401 || info.httpStatus === 403 || /API_KEY/i.test(info.sanitizedMessage)) {
+        throw new GeminiBackendError({
+          ...info,
+          durationMs: Date.now() - overallStart,
+          attempts: failedAttempts,
+        });
       }
     }
   }
-  throw lastError;
+
+  const last = failedAttempts[failedAttempts.length - 1] ?? {
+    model: GEMINI_MODEL,
+    httpStatus: 502,
+    upstreamStatus: 'UPSTREAM_ERROR',
+    sanitizedMessage: 'Gemini request failed with no response.',
+    durationMs: Date.now() - overallStart,
+  };
+  throw new GeminiBackendError({
+    ...last,
+    durationMs: Date.now() - overallStart,
+    attempts: failedAttempts,
+  });
 }
 
 async function startServer() {
@@ -340,7 +533,8 @@ REQUIREMENTS:
 - Provide exactly 3 Facebook ad variants, 3 social captions (Instagram, Facebook, WhatsApp), 12-16 hashtags, and a 7-day content calendar (Day 1 through Day 7).`;
 
     try {
-      const { text: rawText, modelUsed } = await generateStructuredJson(
+      const { text: rawText, modelUsed, durationMs } = await generateStructuredJson(
+        '/api/campaigns/generate',
         prompt,
         'You are AdSpark AI, a senior performance marketing strategist specializing in Indian small and medium businesses (coaching institutes, clinics, salons, local retail, cafes, real estate). You produce concise, high-converting, culturally grounded Meta Ads and social content plans in strict JSON.',
         campaignResponseSchema
@@ -350,19 +544,49 @@ REQUIREMENTS:
       return res.json({
         mode: 'gemini',
         model: modelUsed,
+        durationMs,
         data: generated,
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      const isQuota = message.includes('429') || message.includes('RESOURCE_EXHAUSTED');
-      const isAuth = message.includes('403') || message.includes('401') || message.includes('API_KEY');
-      return res.status(isQuota ? 429 : isAuth ? 403 : 503).json({
-        error: isQuota
-          ? 'Gemini API rate limit or quota reached. Please wait a moment or use Demo Mode to continue testing.'
-          : isAuth
-            ? 'Gemini API key authentication failed on the server. Check your server secret configuration or use Demo Mode.'
-            : 'Gemini AI service is temporarily unreachable. You can retry or switch to Demo Mode.',
-        code: isQuota ? 'QUOTA_EXHAUSTED' : isAuth ? 'API_KEY_INVALID' : 'UPSTREAM_UNAVAILABLE',
+      if (error instanceof GeminiBackendError) {
+        const statusToReturn =
+          error.httpStatus >= 400 && error.httpStatus <= 599 ? error.httpStatus : 502;
+        return res.status(statusToReturn).json({
+          error: `Gemini API error (${error.upstreamStatus} on ${error.model}): ${error.sanitizedMessage}`,
+          code: error.upstreamStatus,
+          details: {
+            httpStatus: error.httpStatus,
+            model: error.model,
+            upstreamStatus: error.upstreamStatus,
+            sanitizedMessage: error.sanitizedMessage,
+            durationMs: error.durationMs,
+            attempts: error.attempts,
+          },
+          demoModeAvailable: true,
+        });
+      }
+
+      const sanitized = sanitizeSecretText(
+        error instanceof Error ? error.message : String(error),
+        360
+      );
+      logGeminiTelemetry({
+        route: '/api/campaigns/generate',
+        model: GEMINI_MODEL,
+        httpStatus: 502,
+        durationMs: 0,
+        sanitizedBody: sanitized,
+        level: 'error',
+      });
+      return res.status(502).json({
+        error: `Gemini response processing failed: ${sanitized}`,
+        code: 'RESPONSE_PARSE_ERROR',
+        details: {
+          httpStatus: 502,
+          model: GEMINI_MODEL,
+          upstreamStatus: 'RESPONSE_PARSE_ERROR',
+          sanitizedMessage: sanitized,
+        },
         demoModeAvailable: true,
       });
     }
@@ -401,6 +625,7 @@ REQUIREMENTS:
       const demo = buildDemoCampaign(business, brief);
       return res.json({
         mode: 'demo',
+        model: 'demo-template-engine',
         section,
         data: demo[section],
       });
@@ -416,29 +641,30 @@ REQUIREMENTS:
 
     const sectionSchemas = {
       facebookAds: {
-        type: Type.OBJECT,
+        type: 'object',
         properties: { items: campaignResponseSchema.properties.facebookAds },
         required: ['items'],
       },
       socialCaptions: {
-        type: Type.OBJECT,
+        type: 'object',
         properties: { items: campaignResponseSchema.properties.socialCaptions },
         required: ['items'],
       },
       hashtags: {
-        type: Type.OBJECT,
+        type: 'object',
         properties: { items: campaignResponseSchema.properties.hashtags },
         required: ['items'],
       },
       contentCalendar: {
-        type: Type.OBJECT,
+        type: 'object',
         properties: { items: campaignResponseSchema.properties.contentCalendar },
         required: ['items'],
       },
     };
 
     try {
-      const { text: rawText } = await generateStructuredJson(
+      const { text: rawText, modelUsed, durationMs } = await generateStructuredJson(
+        `/api/campaigns/regenerate-section:${section}`,
         `Regenerate ONLY the "${section}" section for this Indian SMB marketing campaign with fresh angles.
 Business: ${business.businessName} (${business.category}) in ${business.locality ? `${business.locality}, ` : ''}${business.city}, ${business.state}.
 Campaign: ${brief.title} | Objective: ${brief.objective} | Offer: ${brief.offerHighlight} | Language: ${brief.languageStyle} | Budget: ₹${brief.budgetInr}.
@@ -450,22 +676,65 @@ ${refinementNote ? `Specific user refinement request: ${refinementNote}` : 'Prod
       const parsedJson = JSON.parse(rawText) as { items?: unknown };
       if (!parsedJson.items) {
         return res.status(502).json({
-          error: 'Could not parse regenerated section from Gemini. Please retry or use Demo Mode.',
+          error: `Gemini model ${modelUsed} returned JSON missing expected "items" array for section "${section}".`,
+          code: 'INVALID_SECTION_PAYLOAD',
+          details: {
+            httpStatus: 502,
+            model: modelUsed,
+            upstreamStatus: 'INVALID_SECTION_PAYLOAD',
+            durationMs,
+          },
           demoModeAvailable: true,
         });
       }
 
       return res.json({
         mode: 'gemini',
+        model: modelUsed,
+        durationMs,
         section,
         data: parsedJson.items,
       });
     } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      return res.status(503).json({
-        error: msg.includes('429')
-          ? 'Gemini quota reached. Wait briefly or switch to Demo Mode.'
-          : 'Unable to regenerate right now via Gemini. You can retry or switch to Demo Mode.',
+      if (error instanceof GeminiBackendError) {
+        const statusToReturn =
+          error.httpStatus >= 400 && error.httpStatus <= 599 ? error.httpStatus : 502;
+        return res.status(statusToReturn).json({
+          error: `Gemini API error (${error.upstreamStatus} on ${error.model}): ${error.sanitizedMessage}`,
+          code: error.upstreamStatus,
+          details: {
+            httpStatus: error.httpStatus,
+            model: error.model,
+            upstreamStatus: error.upstreamStatus,
+            sanitizedMessage: error.sanitizedMessage,
+            durationMs: error.durationMs,
+            attempts: error.attempts,
+          },
+          demoModeAvailable: true,
+        });
+      }
+
+      const sanitized = sanitizeSecretText(
+        error instanceof Error ? error.message : String(error),
+        360
+      );
+      logGeminiTelemetry({
+        route: `/api/campaigns/regenerate-section:${section}`,
+        model: GEMINI_MODEL,
+        httpStatus: 502,
+        durationMs: 0,
+        sanitizedBody: sanitized,
+        level: 'error',
+      });
+      return res.status(502).json({
+        error: `Gemini section regeneration failed: ${sanitized}`,
+        code: 'RESPONSE_PARSE_ERROR',
+        details: {
+          httpStatus: 502,
+          model: GEMINI_MODEL,
+          upstreamStatus: 'RESPONSE_PARSE_ERROR',
+          sanitizedMessage: sanitized,
+        },
         demoModeAvailable: true,
       });
     }
